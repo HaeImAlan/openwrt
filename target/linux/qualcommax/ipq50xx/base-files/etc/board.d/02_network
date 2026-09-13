@@ -23,6 +23,7 @@ ipq50xx_setup_interfaces()
 		ucidef_set_interfaces_lan_wan "lan" "wan"
 		;;
 	avm,fritzbox-4050|\
+	xiaomi,ax3000e|\
 	cmcc,mr3000d-ci|\
 	cmcc,rax3000q|\
 	linksys,mx2000|\
