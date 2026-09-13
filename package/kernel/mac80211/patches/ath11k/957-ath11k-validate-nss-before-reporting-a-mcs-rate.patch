@@ -1,0 +1,69 @@
+From: HaeImAlan <me@haeimalan.com>
+Date: Sun, 31 Aug 2026 02:00:00 +0800
+Subject: [PATCH] ath11k: validate nss before reporting an MCS rate to mac80211
+
+ath11k_dp_rx_h_rate() copies rate_mcs and nss straight out of the RX
+descriptor. Upstream commit 12b09e478aa7 ("wifi: ath11k: cap out-of-range
+rx MCS instead of leaving bogus rate", patch 102 here) caps an
+out-of-range MCS, but nss is still never checked, so a descriptor
+reporting nss == 0 produces an rx_status that is marked HT/VHT/HE with
+nss == 0.
+
+mac80211 rejects that in ieee80211_rx_list():
+
+  WARNING: net/mac80211/rx.c:5043 ieee80211_rx_list
+  Rate marked as a VHT rate but data is invalid: MCS: 0, NSS: 0
+
+and drops the frame. On IPQ5018/QCN6122 this is reachable in normal
+operation and the drop is followed by an oops in the ath11k RX path.
+
+The HT case is worse than a warning: rate_idx is computed as
+rate_mcs + (8 * (nss - 1)), so nss == 0 underflows and can produce an
+out-of-range MCS index.
+
+Check nss before the encoding is set, so a frame with unusable rate
+metadata is reported as legacy instead of being dropped.
+
+Signed-off-by: HaeImAlan <me@haeimalan.com>
+---
+--- a/drivers/net/wireless/ath/ath11k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath11k/dp_rx.c
+@@ -2337,6 +2337,12 @@ static void ath11k_dp_rx_h_rate(struct a
+ 								is_cck);
+ 		break;
+ 	case RX_MSDU_START_PKT_TYPE_11N:
++		if (!nss || nss > 8) {
++			ath11k_dbg(ar->ab, ATH11K_DBG_DP_RX,
++				   "Received HT frame with invalid nss %d\n",
++				   nss);
++			break;
++		}
+ 		rx_status->encoding = RX_ENC_HT;
+ 		if (rate_mcs > ATH11K_HT_MCS_MAX) {
+ 			ath11k_dbg(ar->ab, ATH11K_DBG_DP_RX,
+@@ -2350,6 +2356,12 @@ static void ath11k_dp_rx_h_rate(struct a
+ 		rx_status->bw = ath11k_mac_bw_to_mac80211_bw(bw);
+ 		break;
+ 	case RX_MSDU_START_PKT_TYPE_11AC:
++		if (!nss || nss > 8) {
++			ath11k_dbg(ar->ab, ATH11K_DBG_DP_RX,
++				   "Received VHT frame with invalid nss %d\n",
++				   nss);
++			break;
++		}
+ 		rx_status->encoding = RX_ENC_VHT;
+ 		if (rate_mcs > ATH11K_VHT_MCS_MAX) {
+ 			ath11k_dbg(ar->ab, ATH11K_DBG_DP_RX,
+@@ -2367,6 +2379,12 @@ static void ath11k_dp_rx_h_rate(struct a
+ 			rx_status->enc_flags |= RX_ENC_FLAG_LDPC;
+ 		break;
+ 	case RX_MSDU_START_PKT_TYPE_11AX:
++		if (!nss || nss > 8) {
++			ath11k_dbg(ar->ab, ATH11K_DBG_DP_RX,
++				   "Received HE frame with invalid nss %d\n",
++				   nss);
++			break;
++		}
+ 		rx_status->encoding = RX_ENC_HE;
+ 		if (rate_mcs > ATH11K_HE_MCS_MAX) {
+ 			ath11k_dbg(ar->ab, ATH11K_DBG_DP_RX,
