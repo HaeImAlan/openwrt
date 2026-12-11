@@ -1,0 +1,23 @@
+#!/bin/sh
+
+# Xiaomi AX3000E: eth0 feeds the YT9215 CPU port at 2.5 Gbit/s, but the
+# LAN ports drain at 1 Gbit/s. The switch silently drops the Wi-Fi bursts
+# it cannot buffer, and flow control on the CPU port stalls the link.
+# Pace eth0 below gigabit line rate, and process Wi-Fi receive on CPU1 so
+# CPU0 is left to the ath11k interrupts.
+
+[ "$ACTION" = "add" ] || exit 0
+
+. /lib/functions.sh
+
+[ "$(board_name)" = "xiaomi,ax3000e" ] || exit 0
+
+if [ "$INTERFACE" = "eth0" ]; then
+	tc qdisc replace dev eth0 root handle 1: tbf rate 950mbit burst 3028 latency 4ms &&
+	tc qdisc replace dev eth0 parent 1:1 fq_codel ||
+	logger -t ax3000e-uplink "failed to shape eth0"
+elif [ -d "/sys/class/net/$INTERFACE/phy80211" ]; then
+	echo 2 > "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus"
+fi
+
+exit 0
